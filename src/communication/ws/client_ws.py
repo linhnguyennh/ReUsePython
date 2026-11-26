@@ -2,6 +2,7 @@ import cv2
 import numpy as np
 import threading
 import logging
+import socket
 import sys
 from pathlib import Path
 from queue import Queue, Empty
@@ -34,6 +35,8 @@ class StreamClientWebSocket:
         self.ws          = None
         self._running    = False
         self.T_cam_obj = None
+        self._send_thread = None
+        self._pose_thread = None
 
         self._pose_queue = Queue(maxsize=1)
 
@@ -119,15 +122,38 @@ class StreamClientWebSocket:
         self._running = False
 
         if self.ws:
+            self._close_ws()
+
+        for thread in (self._send_thread, self._pose_thread):
+            if thread is not None:
+                thread.join(timeout=2)
+
+        logger.info("Client closed")
+
+    def _close_ws(self, timeout_s: float = 3.0):
+        """Close the websocket, dropping the socket if a clean close doesn't finish in time.
+
+        ws.close() waits for the connection lock with no time limit. When the server stops
+        reading, the send loop holds that lock inside a blocked socket write, so close()
+        would never return. It runs in a helper thread here, and shutting the socket down
+        makes the blocked write fail, which releases the lock.
+        """
+        def graceful_close():
             try:
                 self.ws.close()
             except Exception as e:
                 logger.error(f"Error closing websocket: {e}")
-        
-        self._send_thread.join(timeout=2)
-        self._pose_thread.join(timeout=2)
 
-        logger.info("Client closed")
+        closer = threading.Thread(target=graceful_close, name="ws-close", daemon=True)
+        closer.start()
+        closer.join(timeout_s)
+        if closer.is_alive():
+            logger.warning("Websocket close timed out after %.1f s (server not reading?), dropping the socket", timeout_s)
+            try:
+                self.ws.socket.shutdown(socket.SHUT_RDWR)
+            except OSError:  # already closed
+                pass
+            closer.join(timeout=2)
 
     @property
     def pose_queue(self):

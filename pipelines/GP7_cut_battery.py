@@ -16,13 +16,25 @@ from src.vision.realsense_stream import RealSenseStream
 from src.vision.seam_detect import detect_seam, build_sobel_vis, draw_profile_panel
 from src.utils.visualise_frame import draw_depth
 from src.vector.vector_helper import make_3d_vector, rotate_vector_to_frame
-from src.communication.opcua.opcua_client import Yaskawa_YRC1000, OPCUAClient, PLCInterface, PLCNodeMap
+from asyncua import ua
+
+from src.communication.opcua.opcua_client import Yaskawa_YRC1000, OPCUAClient, PLCVar, PLCVarInterface
 
 
 log_handler = logging.StreamHandler(sys.stdout)
 logger = logging.getLogger(__name__)
 logger.addHandler(log_handler)
 logging.basicConfig(level=logging.INFO)
+
+class GP7CutPLC(PLCVarInterface):
+    """PLC variables this pipeline uses. Names are keys in plc_opcua_nodes.yaml."""
+    point_to_marker = PLCVar(ua.VariantType.Float)
+    right_to_left   = PLCVar(ua.VariantType.Float)
+    bUp       = PLCVar()
+    bDown     = PLCVar()
+    bLeft     = PLCVar()
+    bRight    = PLCVar()
+    bFindEdge = PLCVar()
 
 @dataclass
 class ROI:
@@ -111,7 +123,7 @@ def visualise_seam(rgb_data : np.ndarray, depth_data : np.ndarray, seam : Seam, 
     vis = rgb_data.copy()
 
     depth_panel = draw_depth(depth_data, CAM_WIDTH, CAM_HEIGHT)
-    # Profile panel — embedded next to ROI
+    # Profile panel â€” embedded next to ROI
     roi_h = seam.roi.y1 - seam.roi.y0
     cut_row_local = seam.y_cut - seam.roi.y0
     profile_panel = draw_profile_panel(profile, seam.peak_local, roi_h, PROFILE_WIDTH, cut_row_local)
@@ -199,8 +211,7 @@ def main():
         try:
             #PLC OPCUA INIT
             plc_client = OPCUAClient(PLC_URL)
-            node_map = PLCNodeMap(plc_client,NODE_MAP_PATH)
-            plc_io = PLCInterface(node_map,plc_client)
+            plc_io = GP7CutPLC(plc_client, NODE_MAP_PATH)
         except Exception as e:
             logger.error(f"{e}")
     else:
@@ -238,19 +249,19 @@ def main():
             #NEED: Vector from first point (p3d_right) to marker tip --> MOVE
             #GOING FROM RIGHT EDGE TO REACH MARKER TIP 
             if plc_client is not None and robot_GP7 is not None:
-                if plc_io.get_bool_up():
+                if plc_io.bUp:
                     time.sleep(0.2)
                     robot_GP7.start_job('MARKER_SHORT_UP', block=True)
-                if plc_io.get_bool_down():
+                if plc_io.bDown:
                     time.sleep(0.2)
                     robot_GP7.start_job('MARKER_SHORT_DOWN', block=True)
-                if plc_io.get_bool_left():
+                if plc_io.bLeft:
                     time.sleep(0.2)
                     robot_GP7.start_job('MARKER_LONG_LEFT', block=True)
-                if plc_io.get_bool_right():
+                if plc_io.bRight:
                     time.sleep(0.2)
                     robot_GP7.start_job('MARKER_LONG_RIGHT', block=True)
-                if plc_io.get_bool_findedge():
+                if plc_io.bFindEdge:
                     try:
                         point_to_marker = make_3d_vector(seam.p3d_right, EXTEND_MARKER_TIP) #Vector from cutting line endpoint to marker tip
                         ptm_in_base = rotate_vector_to_frame(point_to_marker, R_CAM_TO_BASE_GP7_SPINDLE)
@@ -261,7 +272,7 @@ def main():
                         
                         # print(f"p3d_right: {seam.p3d_right}")
                         # print(f"Converted p3d_right: {ptm_arr_float}")
-                        plc_io.set_point_to_marker(ptm_arr_float)
+                        plc_io.point_to_marker = ptm_arr_float
                     except Exception as e:
                         logger.error(f"{e}")
 
@@ -275,7 +286,7 @@ def main():
                         rtl_arr_float[:3] = rtl_in_base
                         rtl_arr_float = rtl_arr_float.tolist()
                         
-                        plc_io.set_right_to_left(rtl_arr_float)
+                        plc_io.right_to_left = rtl_arr_float
                     except Exception as e:
                         logger.error(f"{e}")
 
@@ -296,7 +307,7 @@ def main():
             elif key == ord('m'):
                 IS_LONG_EDGE = not IS_LONG_EDGE
                 y_seam_smooth = float(roi.roi_y_mid)   # reset smooth on mode change
-                print(f"\nMode → {'LONG' if IS_LONG_EDGE else 'SHORT'} EDGE")
+                print(f"\nMode â†’ {'LONG' if IS_LONG_EDGE else 'SHORT'} EDGE")
             
             #time.sleep(1)
     except KeyboardInterrupt:

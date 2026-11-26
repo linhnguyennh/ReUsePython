@@ -5,10 +5,20 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = "==3.11.*"
 dependencies = [
+    "asyncua>=2.1.0",
     "cython>=3.1.2",
+    "fastapi>=0.143.0",
+    "panel>=1.9.4",
     "pyrealsense2>=2.56.5.9235",
+    "torch==2.8.0",
+    "torchvision==0.23.0",
     "ultralytics>=8.3.177",
+    "uvicorn>=0.54.0",
+    "websockets>=17.2",
 ]
+
+[project.scripts]
+gp7-pnp = "pipelines.GP7_6D_battery_vacuum_pnp:main"
 
 [build-system]
 requires = ["setuptools"]
@@ -17,8 +27,26 @@ build-backend = "setuptools.build_meta"
 [tool.uv]
 environments  = ["sys_platform == 'win32'"]
 
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
 [tool.setuptools]
 package-dir = {"" = "."}
 
 [tool.setuptools.packages.find]
 where = ["."]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]   # test/ holds hardware scripts, keep pytest out of it
+

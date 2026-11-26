@@ -1,0 +1,36 @@
+# GP7 6D battery vacuum pick-and-place
+# Relative paths are resolved against the repo root.
+
+log_level: INFO
+debug_pose: true          # log transformed pose, dot products and angles every cycle
+
+camera:
+  width: 640
+  height: 480
+  fps: 30
+  enable_decimation: false
+  enable_spatial: true
+  enable_temporal: true
+  enable_hole_filling: false
+
+segmentation:
+  model_path: models/focus1/260421/train/weights/best.pt
+  conf: 0.6
+  device: cuda            # "cuda", "cpu" or a GPU index like 0
+
+pose_server:
+  # Use 127.0.0.1, not localhost: on Windows localhost tries IPv6 ::1 first, and the WSL relay
+  # for the docker container hangs on ::1 (handshake timeout).
+  # Port 1000 for local windows cross-script, port 8000 for script-to-container.
+  url: ws://127.0.0.1:8000/ws
+  connect_retries: 5
+  retry_delay_s: 2.0
+
+plc:
+  enabled: true
+  url: opc.tcp://192.168.0.1:4840
+  node_map: config/plc_opcua_nodes.yaml
+
+grasp:
+  approach_offset_m: 0.120
+  gripper_depth_m: 0.06

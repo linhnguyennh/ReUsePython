@@ -2,6 +2,7 @@ from asyncua.sync import Client, ThreadLoop
 from asyncua import ua
 import time
 import logging
+import re
 import yaml
 from pathlib import Path
 # ────────────────────────────────────────────────────────────────
@@ -39,7 +40,9 @@ class OPCUAClient:
     def node(self, nodeid: str):
         """Shortcut for get_node."""
         return self.client.get_node(nodeid)
-    
+
+    get_node = node  # older name, still used by PLCClient.init_nodes
+
     def set_node_value(self, node, value, variant_type=None):
         try:
             if variant_type:
@@ -56,6 +59,14 @@ class OPCUAClient:
         except Exception as e:
             self.client_logger.exception("OPC UA read failed: %s", node)
             return default
+
+    def get_node_values(self, nodes, default=None):
+        """Read several nodes in ONE request, so the values come from the same moment."""
+        try:
+            return self.client.read_values(list(nodes))
+        except Exception:
+            self.client_logger.exception("OPC UA batch read failed: %s", nodes)
+            return [default] * len(nodes)
 
     def stop_communication(self):
         """Gracefully disconnect and stop loop."""
@@ -198,64 +209,80 @@ class Yaskawa_YRC1000(OPCUAClient):
             print("finished job: ", job_name)
 
 
-class PLCNodeMap:
-    def __init__(self, client: OPCUAClient, yaml_path: str):
-        self.client = client
+_S7_PATH_PART = re.compile(r"^([^\[\]\"]+)((?:\[\d+\])*)$")  # name + optional [i][j]
 
-        with open(yaml_path, "r") as f:
-            self.config = yaml.safe_load(f)
+def s7_node_id(path: str, ns: int = 3) -> str:
+    """S7 symbolic path -> OPC UA node id.
 
-        self.nodes = self._build_nodes(self.config)
+    'GP7_Local.PreGrasp.TCPPosition[0]' -> 'ns=3;s="GP7_Local"."PreGrasp"."TCPPosition"[0]'
+    Ids that already start with 'ns=' (e.g. 'ns=4;i=5') are returned unchanged.
+    """
+    if path.startswith("ns="):
+        return path
+    parts = []
+    for part in path.split("."):
+        match = _S7_PATH_PART.match(part)
+        if not match:
+            raise ValueError(f"Bad S7 path segment {part!r} in {path!r}")
+        name, indices = match.groups()
+        parts.append(f'"{name}"{indices}')
+    return f"ns={ns};s=" + ".".join(parts)
 
-    def _build_nodes(self, cfg):
-        result = {}
+def load_node_ids(yaml_path: str | Path) -> dict[str, str]:
+    """Read a node map YAML ({namespace: 3, nodes: {name: S7 path}}) into {name: node id}."""
+    with open(yaml_path, "r") as f:
+        config = yaml.safe_load(f)
+    ns = config.get("namespace", 3)
+    return {name: s7_node_id(path, ns) for name, path in config["nodes"].items()}
 
-        for key, value in cfg.items():
+class PLCVar:
+    """One PLC variable as an attribute of a PLCVarInterface subclass.
 
-            if isinstance(value, dict):
-                result[key] = {
-                    k: self.client.node(v) for k, v in value.items()
-                }
-            else:
-                result[key] = self.client.node(value)
+    `plc.state_motion` reads it, `plc.pregrasp_tcp = [...]` writes it. The attribute name
+    is the key in the node map YAML. Reads return None when they fail, like get_node_value.
+    """
+    def __init__(self, variant_type: ua.VariantType | None = None):
+        self.variant_type = variant_type
+        self.name = ""
 
-        return result
+    def __set_name__(self, owner, name):
+        self.name = name
 
-class PLCInterface:
-    def __init__(self, node_map : PLCNodeMap , plc_opcua_client : OPCUAClient):
-        self.nodes = node_map.nodes
-        self.io = plc_opcua_client
+    def __get__(self, plc, owner=None):
+        if plc is None:
+            return self
+        return plc.client.get_node_value(plc.nodes[self.name])
 
-    def set_pregrasp_tcp(self, value: list[float]):
-        self.io.set_node_value(self.nodes['plc']['pregrasp_tcp'], value, ua.VariantType.Float)
+    def __set__(self, plc, value):
+        plc.client.set_node_value(plc.nodes[self.name], value, self.variant_type)
 
-    def set_wrist_rotation_tcp(self, value: list[float]):
-        self.io.set_node_value(self.nodes['plc']['wrist_rotate_tcp'], value, ua.VariantType.Float)
+class PLCVarInterface:
+    """Base for a PLC program's interface: subclasses list their variables as PLCVar attributes.
 
-    def set_approach_tcp(self, value: list[float]):
-        self.io.set_node_value(self.nodes['plc']['approach_tcp'], value, ua.VariantType.Float)
+        plc_io = GP7PosePLC(plc_client, "config/plc_opcua_nodes.yaml")
+    """
 
-    def get_state_motion(self):
-        return self.io.get_node_value(self.nodes['plc']['state_motion'])  
+    def __init__(self, plc_opcua_client : OPCUAClient, node_map_path : str | Path):
+        self.client = plc_opcua_client
+        #node ids are plain strings, independent of the connection
+        self.node_ids = load_node_ids(node_map_path)
+        missing = [name for name in self.variable_names() if name not in self.node_ids]
+        if missing:
+            raise KeyError(f"{type(self).__name__}: not in node map {node_map_path}: {missing}")
+        self.rebuild_nodes()
 
-    def get_bool_6D_pose_data(self):
-         return self.io.get_node_value(self.nodes['plc']['get_6D_pose_data'])   
-    
-    def set_point_to_marker(self, value: list[float]):
-        self.io.set_node_value(self.nodes['plc']['point_to_marker'], value, ua.VariantType.Float)
+    def rebuild_nodes(self):
+        """Create node objects from the current connection. Call again after a reconnect,
+        because nodes belong to the asyncua Client that created them."""
+        self.nodes = {name: self.client.node(self.node_ids[name]) for name in self.variable_names()}
 
-    def set_right_to_left(self, value: list[float]):
-        self.io.set_node_value(self.nodes['plc']['right_to_left'], value, ua.VariantType.Float)
-    def get_bool_up(self):
-        return self.io.get_node_value(self.nodes['plc']['bUp']) 
-    def get_bool_down(self):
-        return self.io.get_node_value(self.nodes['plc']['bDown']) 
-    def get_bool_left(self):
-        return self.io.get_node_value(self.nodes['plc']['bLeft']) 
-    def get_bool_right(self):
-        return self.io.get_node_value(self.nodes['plc']['bRight']) 
-    def get_bool_findedge(self):
-        return self.io.get_node_value(self.nodes['plc']['bFindEdge']) 
+    @classmethod
+    def variable_names(cls) -> list[str]:
+        return [name for name in dir(cls) if isinstance(getattr(cls, name), PLCVar)]
+
+    def read_many(self, *names: str) -> list:
+        """Read several variables in one request: values = plc.read_many("state_motion", "bUp")"""
+        return self.client.get_node_values([self.nodes[name] for name in names])
 # ────────────────────────────────────────────────────────────────
 # 🚀 Main program
 # ────────────────────────────────────────────────────────────────
@@ -273,23 +300,25 @@ def test_robot_comm():
             print("🔚 Program ended.")
 
 def test_plc_comm():
+    from config.common import NODE_MAP_PATH
     try:
         plc_url = "opc.tcp://192.168.0.1:4840"
         plc_client = OPCUAClient(plc_url)
 
-        node_map = PLCNodeMap(plc_client, r"C:\Users\lin40269\Desktop\Linh (Desktop)\01_Python\realsense\config\plc_opcua_nodes.yaml")
-        
-        plc_io = PLCInterface(node_map,plc_client)
+        class TestPLC(PLCVarInterface):
+            right_to_left = PLCVar(ua.VariantType.Float)
+            state_motion  = PLCVar()
 
-        print(plc_io.nodes)
-        print(plc_client.get_node_value(plc_io.nodes['plc']['right_to_left']))
-        plc_client.set_node_value(plc_io.nodes['plc']['right_to_left'], [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0], ua.VariantType.Float)
-        print(plc_client.get_node_value(plc_io.nodes['plc']['right_to_left']))
+        plc_io = TestPLC(plc_client, NODE_MAP_PATH)
 
-        #plc_io.set_wrist_rotation_tcp([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])
-        print("STATE_MOTION: ",plc_io.get_state_motion())
+        print(plc_io.node_ids)
+        print(plc_io.right_to_left)
+        plc_io.right_to_left = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+        print(plc_io.right_to_left)
+
+        print("STATE_MOTION: ", plc_io.state_motion)
     finally:
-        # plc_client.set_node_value(plc_io.nodes['plc']['right_to_left'], [0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], ua.VariantType.Float)
+        # plc_io.right_to_left = [0.0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
         plc_client.stop_communication()
 
 
