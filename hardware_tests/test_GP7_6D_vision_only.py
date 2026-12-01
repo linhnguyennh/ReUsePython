@@ -6,9 +6,9 @@ Each pose is logged together with the TCP arrays the real pipeline would send to
 during the run, the spread then shows the pose jitter.
 
 Run from the repo root:
-    uv run python test/test_GP7_6D_vision_only.py                  # until Ctrl+C
-    uv run python test/test_GP7_6D_vision_only.py -n 20            # stop after 20 poses
-    uv run python test/test_GP7_6D_vision_only.py --url ws://127.0.0.1:8000/ws --period 0.5
+    uv run python hardware_tests/test_GP7_6D_vision_only.py                  # until Ctrl+C
+    uv run python hardware_tests/test_GP7_6D_vision_only.py -n 20            # stop after 20 poses
+    uv run python hardware_tests/test_GP7_6D_vision_only.py --url ws://127.0.0.1:8000/ws --period 0.5
 
 Not a pytest file: it needs the camera, GPU and pose server. pytest only collects tests/.
 """

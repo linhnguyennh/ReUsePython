@@ -15,7 +15,7 @@ from websockets.exceptions import InvalidHandshake
 from config.settings import GP7PnPSettings
 from config.vectors_matrices import T_CAM_TO_GRIPPER_GP7_ONHAND, ROBOT_Z
 from src.communication.ws.client_ws import StreamClientWebSocket
-from src.pose.pose_process_fn import *
+from src.pose_math.pose_process_fn import *
 from src.stations.errors import ErrorCode, StationError
 from src.utils.logger_helper import log_title
 from src.vision.pipeline_workers import SegmentationWorker

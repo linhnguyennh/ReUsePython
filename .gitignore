@@ -1,9 +1,11 @@
 data/
 .venv/
 Focus1/
-models/
+models/*
+!models/README.md
+log/
 
-test/__pycache__
+hardware_tests/__pycache__
 
 zip/
 

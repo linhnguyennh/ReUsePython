@@ -5,8 +5,6 @@ import trimesh
 import logging
 from estimater import FoundationPose, ScorePredictor, PoseRefinePredictor, draw_posed_3d_box, draw_xyz_axis
 import nvdiffrast.torch as dr
-from server_ws import StreamServerWebSocket
-from queue import Empty
 
 class FoundationPoseEstimator:
     def __init__(
@@ -16,13 +14,14 @@ class FoundationPoseEstimator:
         track_refine_iter: int = 2,
         debug: int = 0,
         debug_dir: str = "/tmp/foundationpose_debug",  # always provide a path
+        mesh_scale: float = 0.001,  # mesh units -> metres (0.001 for a mesh in mm)
     ):
         self.est_refine_iter   = est_refine_iter
         self.track_refine_iter = track_refine_iter
         self._initialized      = False
 
         self.mesh      = trimesh.load(mesh_file)
-        self.mesh.apply_scale(0.001)
+        self.mesh.apply_scale(mesh_scale)
         to_origin, extents = trimesh.bounds.oriented_bounds(self.mesh)
         self.to_origin = to_origin
         self.bbox      = np.stack([-extents/2, extents/2], axis=0).reshape(2, 3)
@@ -67,6 +66,14 @@ class FoundationPoseEstimator:
         self._initialized = True
         self.prev_pose = pose
         return pose
+
+    @property
+    def initialized(self) -> bool:
+        return self._initialized
+
+    def reset(self):
+        """Forget the tracked object, so the next frame with a mask registers again."""
+        self._initialized = False
 
     def track(self, rgb: np.ndarray, depth: np.ndarray, K: np.ndarray) -> np.ndarray:
         """

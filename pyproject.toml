@@ -3,18 +3,34 @@ name = "reusepython"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = "==3.11.*"
+requires-python = ">=3.11,<3.13"
 dependencies = [
     "asyncua>=2.1.0",
     "cython>=3.1.2",
     "fastapi>=0.143.0",
+    "open3d>=0.19",
     "panel>=1.9.4",
-    "pyrealsense2>=2.56.5.9235",
+    "pyrealsense2>=2.59.1",
     "torch==2.8.0",
     "torchvision==0.23.0",
+    "trimesh>=4.0",
     "ultralytics>=8.3.177",
     "uvicorn>=0.54.0",
     "websockets>=17.2",
+    # FoundationPose, run in-process from ~/FoundationPose (Linux only). Versions as installed
+    # on 2026-11-26; nvdiffrast and pytorch3d are compiled against this venv's torch.
+    "nvdiffrast ; sys_platform == 'linux'",
+    "pytorch3d ; sys_platform == 'linux'",
+    "kornia>=0.9.2 ; sys_platform == 'linux'",
+    "warp-lang==1.8.1 ; sys_platform == 'linux'",
+    "omegaconf>=2.4 ; sys_platform == 'linux'",
+    "ruamel.yaml>=0.19 ; sys_platform == 'linux'",
+    "transformations ; sys_platform == 'linux'",
+    "imageio ; sys_platform == 'linux'",
+    "h5py ; sys_platform == 'linux'",
+    "einops ; sys_platform == 'linux'",
+    "joblib ; sys_platform == 'linux'",
+    "psutil ; sys_platform == 'linux'",
 ]
 
 [project.scripts]
@@ -25,11 +41,23 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [tool.uv]
-environments  = ["sys_platform == 'win32'"]
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux' and platform_machine == 'x86_64'"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu128" }
 torchvision = { index = "pytorch-cu128" }
+nvdiffrast = { git = "https://github.com/NVlabs/nvdiffrast", rev = "253ac4fcea7de5f396371124af597e6cc957bfae" }
+pytorch3d = { git = "https://github.com/facebookresearch/pytorch3d", rev = "75ebeeaea0908c5527e7b1e305fbc7681382db47" }  # v0.7.8
+
+# nvdiffrast and pytorch3d build CUDA extensions against the torch they will run with.
+# /usr/local/cuda points to CUDA 13 on this machine; torch is built for 12.8.
+[tool.uv.extra-build-dependencies]
+nvdiffrast = [{ requirement = "torch", match-runtime = true }, "ninja"]
+pytorch3d = [{ requirement = "torch", match-runtime = true }, "ninja"]
+
+[tool.uv.extra-build-variables]
+nvdiffrast = { CUDA_HOME = "/usr/local/cuda-12.8" }
+pytorch3d = { CUDA_HOME = "/usr/local/cuda-12.8", FORCE_CUDA = "1" }
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
@@ -48,5 +76,13 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]   # test/ holds hardware scripts, keep pytest out of it
+testpaths = ["tests"]   # hardware_tests/ need the camera, robot or PLC; keep pytest out of them
+addopts = "-p no:launch_testing -p no:launch_ros"  # ROS 2 Jazzy pytest plugins break pytest 9
 
+
+# pytorch3d computes its metadata in setup.py, which uv needs to know up front to build it
+# against the runtime torch (match-runtime above).
+[[tool.uv.dependency-metadata]]
+name = "pytorch3d"
+version = "0.7.8"
+requires-dist = ["iopath"]

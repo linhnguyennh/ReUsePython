@@ -17,7 +17,7 @@ sys.path.insert(0, str(root_dir))
 from src.communication.ws.ws_helper import encode_frame, decode_pose, TYPE_POSE
 from src.vision.realsense_stream import RealSenseStream
 from src.vision.pipeline_workers import SegmentationWorker
-from src.pose.pose_process_fn import *
+from src.pose_math.pose_process_fn import *
 
 logger = logging.getLogger(__name__)
 

@@ -14,7 +14,7 @@ camera:
   enable_hole_filling: false
 
 segmentation:
-  model_path: models/focus1/260421/train/weights/best.pt
+  model_path: models/focus1/morrow_segmentation/best.pt
   conf: 0.6
   device: cuda            # "cuda", "cpu" or a GPU index like 0
 

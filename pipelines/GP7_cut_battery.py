@@ -15,7 +15,7 @@ from config.vectors_matrices import MARKER_TIP_IN_CAM, R_CAM_TO_BASE_GP7_SPINDLE
 from src.vision.realsense_stream import RealSenseStream
 from src.vision.seam_detect import detect_seam, build_sobel_vis, draw_profile_panel
 from src.utils.visualise_frame import draw_depth
-from src.vector.vector_helper import make_3d_vector, rotate_vector_to_frame
+from src.pose_math.vector_helper import make_3d_vector, rotate_vector_to_frame
 from asyncua import ua
 
 from src.communication.opcua.opcua_client import Yaskawa_YRC1000, OPCUAClient, PLCVar, PLCVarInterface
