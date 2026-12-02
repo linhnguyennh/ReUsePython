@@ -8,8 +8,8 @@ from config.common import ROOT_DIR
 
 
 def resolve_path(path: Path) -> Path:
-    """Resolve a relative path against the repo root, so scripts work from any working directory."""
-    path = Path(path)
+    """Expand ~ and resolve a relative path against the repo root, so scripts work from any working directory."""
+    path = Path(path).expanduser()
     return path if path.is_absolute() else (ROOT_DIR / path).resolve()
 
 
@@ -37,10 +37,15 @@ class SegmentationSettings(_Settings):
     device: str = "cuda"
 
 
-class PoseServerSettings(_Settings):
-    url: str = "ws://127.0.0.1:8000/ws"  # not localhost: IPv6 ::1 hangs through the WSL relay
-    connect_retries: int = 5
-    retry_delay_s: float = 2.0
+class PoseEstimationSettings(_Settings):
+    fp_dir: RepoPath = Path("~/FoundationPose")  # FoundationPose checkout, with weights and mycpp built
+    mesh_file: RepoPath = Path("~/FoundationPose/mesh/morrow.obj")
+    mesh_scale: float = 0.001        # mesh units -> metres (0.001 for a mesh in mm)
+    est_refine_iter: int = 5         # refinement iterations at registration
+    track_refine_iter: int = 2       # refinement iterations per tracked frame
+    min_mask_pixels: int = 300       # smaller mask = no object, register again when it is back
+    min_mask_iou: float = 0.6        # pose outline vs YOLO mask; below this the pose is dropped
+    max_bad_frames: int = 3          # this many dropped poses in a row -> register again
 
 
 class PLCSettings(_Settings):
@@ -59,7 +64,7 @@ class GP7PnPSettings(_Settings):
     debug_pose: bool = True
     camera: CameraSettings = CameraSettings()
     segmentation: SegmentationSettings
-    pose_server: PoseServerSettings = PoseServerSettings()
+    pose_estimation: PoseEstimationSettings = PoseEstimationSettings()
     plc: PLCSettings = PLCSettings()
     grasp: GraspSettings = GraspSettings()
 

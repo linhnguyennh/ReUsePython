@@ -7,10 +7,12 @@ Camera capture and everything that turns images into object positions.
 | File | Contents |
 |---|---|
 | `realsense_frame.py` | `realsense_init()` starts colour, depth and both IR streams, sets the depth sensor from `config/d435i_config.py`, and builds the optional depth filters. `realsense_get_frame()` returns depth aligned to colour, filtered. |
-| `realsense_stream.py` | `RealSenseStream`: the same camera on a background thread. `frame_queue` always holds only the latest frame. |
+| `realsense_stream.py` | `RealSenseStream`: the same camera on a background thread. `frame_queue` always holds only the latest frame. Optional `on_frame(color, depth)` callback per frame. |
 
 Pass filter switches as keyword arguments: `enable_spatial`, `enable_temporal`, `enable_decimation`,
-`enable_hole_filling`.
+`enable_hole_filling`. Filters run on the capture thread and hold the GIL, slowing every other
+Python thread. The spatial filter as set up in `realsense_frame.py` (`filter_smooth_alpha` 1) changes
+no pixels but costs 15-25 ms per frame, so leave it off unless you change its settings.
 
 ## Detection and segmentation (YOLO)
 

@@ -9,7 +9,7 @@ camera:
   height: 480
   fps: 30
   enable_decimation: false
-  enable_spatial: true
+  enable_spatial: false     # was a no-op (smooth_alpha=1 in realsense_frame.py) costing ~15-25 ms of GIL per frame
   enable_temporal: true
   enable_hole_filling: false
 
@@ -18,13 +18,15 @@ segmentation:
   conf: 0.6
   device: cuda            # "cuda", "cpu" or a GPU index like 0
 
-pose_server:
-  # Use 127.0.0.1, not localhost: on Windows localhost tries IPv6 ::1 first, and the WSL relay
-  # for the docker container hangs on ::1 (handshake timeout).
-  # Port 1000 for local windows cross-script, port 8000 for script-to-container.
-  url: ws://127.0.0.1:8000/ws
-  connect_retries: 5
-  retry_delay_s: 2.0
+pose_estimation:           # FoundationPose, run in-process (Linux only)
+  fp_dir: ~/FoundationPose
+  mesh_file: ~/FoundationPose/mesh/morrow.obj
+  mesh_scale: 0.001         # mesh units -> metres (0.001 for a mesh in mm)
+  est_refine_iter: 5
+  track_refine_iter: 2
+  min_mask_pixels: 300      # smaller mask = no object
+  min_mask_iou: 0.6         # pose outline vs YOLO mask; below this the pose is dropped
+  max_bad_frames: 3         # this many dropped poses in a row -> register again
 
 plc:
   enabled: true

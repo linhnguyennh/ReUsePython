@@ -16,7 +16,6 @@ dependencies = [
     "trimesh>=4.0",
     "ultralytics>=8.3.177",
     "uvicorn>=0.54.0",
-    "websockets>=17.2",
     # FoundationPose, run in-process from ~/FoundationPose (Linux only). Versions as installed
     # on 2026-11-26; nvdiffrast and pytorch3d are compiled against this venv's torch.
     "nvdiffrast ; sys_platform == 'linux'",
@@ -31,6 +30,7 @@ dependencies = [
     "einops ; sys_platform == 'linux'",
     "joblib ; sys_platform == 'linux'",
     "psutil ; sys_platform == 'linux'",
+    "scikit-learn>=1.9.1 ; sys_platform == 'linux'",
 ]
 
 [project.scripts]

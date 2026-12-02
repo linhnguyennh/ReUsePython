@@ -1,6 +1,6 @@
 # tests
 
-pytest unit tests. They need no camera, GPU, PLC or pose server, so they run anywhere.
+pytest unit tests. They need no camera, GPU or PLC, so they run anywhere.
 
 ```bash
 uv run pytest

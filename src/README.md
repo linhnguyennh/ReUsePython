@@ -5,10 +5,10 @@ The library the pipelines are built from. Import as `src.<package>` from the rep
 | Package | What it does |
 |---|---|
 | [`vision/`](vision/README.md) | RealSense capture, YOLO detection/segmentation workers, seam detection, mesh scaling |
-| [`communication/`](communication/README.md) | OPC UA (PLC, robot controller), websocket client/server for FoundationPose, HTTP test |
+| [`communication/`](communication/README.md) | OPC UA (PLC, robot controller), HTTP test |
 | [`stations/`](stations/README.md) | A cell's vision as one callable unit (`GP7PoseStation`), plus shared error codes |
 | [`pose_math/`](pose_math/README.md) | Frame transforms, axis alignment, grasp angles, vector helpers |
-| [`foundationpose_server/`](foundationpose_server/README.md) | Code that runs inside the FoundationPose docker container |
+| [`pose_estimation/`](pose_estimation/README.md) | FoundationPose wrapper, pose tracker with mask check, worker thread |
 | [`calibration/`](calibration/README.md) | Camera intrinsics and hand-eye calibration with a ChArUco board |
 | [`scripts/`](scripts/README.md) | Stand-alone tools: capture, mesh scaling, YOLO training/export, plots |
 | [`utils/`](utils/README.md) | Small helpers (queues, logging, plots) and RealSense record/playback |
@@ -18,13 +18,11 @@ How they fit together in the GP7 6D cell:
 
 ```
 vision.RealSenseStream ─▶ vision.SegmentationWorker (YOLO mask)
-          │                          │
-          └──── rgb + depth + mask ──┴─▶ communication.ws.StreamClientWebSocket
-                                                 │  websocket
-                                                 ▼
-                                   foundationpose_server (docker) ─▶ 6D pose
-                                                 │
-stations.GP7PoseStation ◀── pose ────────────────┘
+                                     │  rgb + depth + mask
+                                     ▼
+                     pose_estimation.PoseEstimationWorker (FoundationPose) ─▶ 6D pose
+                                     │
+stations.GP7PoseStation ◀── pose ────┘
           │  pose_math: camera → gripper, grasp angles
           ▼
 pipelines/GP7_6D_battery_vacuum_pnp.py ─▶ communication.opcua ─▶ PLC ─▶ robot

@@ -4,17 +4,18 @@ Knows nothing about the PLC. Callers ask for one result with get_6d_pose() and d
 themselves how to trigger it and where to send it.
 """
 from dataclasses import dataclass
+import functools
+import threading
 from queue import Empty
 import logging
-import time
 
 import numpy as np
 from ultralytics import YOLO
-from websockets.exceptions import InvalidHandshake
 
 from config.settings import GP7PnPSettings
 from config.vectors_matrices import T_CAM_TO_GRIPPER_GP7_ONHAND, ROBOT_Z
-from src.communication.ws.client_ws import StreamClientWebSocket
+from src.pose_estimation.tracker import PoseEstimationWorker, PoseTracker, intrinsics_to_K, load_estimator
+from src.pose_estimation.viewer import ViewFeed, draw_pose
 from src.pose_math.pose_process_fn import *
 from src.stations.errors import ErrorCode, StationError
 from src.utils.logger_helper import log_title
@@ -74,7 +75,7 @@ def compute_grasp(
         dot_x = np.dot(robot_z,pose_x_axis)
         dot_y = np.dot(robot_z,pose_y_axis)
         dot_z = np.dot(robot_z,pose_z_axis)
-        logger.info("dot_BLUE_X: %.2f, dot_GREEN_Y: %.2f, dot_RED_Z: %.2f", dot_x, dot_y, dot_z)
+        logger.info("dot_X(red): %.2f, dot_Y(green): %.2f, dot_Z(blue): %.2f", dot_x, dot_y, dot_z)
         log_title(logger, "ANGLE TO ROTATE")
         logger.info("RX: %.2f, RY: %.2f, RZ: %.2f", rx,ry,rz)
         log_title(logger, "OBJECT POS, PREGRASP, APPROACH")
@@ -89,16 +90,22 @@ def compute_grasp(
 
 
 class GP7PoseStation:
-    """Owns the camera, segmentation and pose client. Use as a context manager:
+    """Owns the camera, segmentation and FoundationPose. Use as a context manager:
 
         with GP7PoseStation(settings) as station:
             result = station.get_6d_pose()
+
+    With publish_views=True, camera frames, masks, poses and status also go to `station.views`
+    (a ViewFeed) for a live window: PoseViewer(station.views, station.draw_pose).
     """
 
-    def __init__(self, settings : GP7PnPSettings, T_cam_to_gripper : np.ndarray = T_CAM_TO_GRIPPER_GP7_ONHAND):
+    def __init__(self, settings : GP7PnPSettings, T_cam_to_gripper : np.ndarray = T_CAM_TO_GRIPPER_GP7_ONHAND,
+                 publish_views : bool = False):
         self.settings = settings
         self.T_cam_to_gripper = T_cam_to_gripper
         self.robot_z = ROBOT_Z
+        self.views = ViewFeed() if publish_views else None
+        self.draw_pose = None  #draws the pose box and axes on a BGR image, once started
         #(name, stop function) of everything started so far, stopped in reverse order
         self._cleanup = []
         self._pose_queue = None
@@ -113,6 +120,12 @@ class GP7PoseStation:
 
     def start(self):
         try:
+            #FOUNDATIONPOSE, loaded first so a missing checkout or mesh fails before the camera opens
+            fp = self.settings.pose_estimation
+            estimator = load_estimator(fp.fp_dir, fp.mesh_file, fp.mesh_scale,
+                                       fp.est_refine_iter, fp.track_refine_iter)
+            self.draw_pose = functools.partial(draw_pose, bbox=estimator.bbox, to_origin=estimator.to_origin)
+
             #REALSENSE THREAD
             cam = self.settings.camera
             rs_stream = RealSenseStream(
@@ -120,12 +133,18 @@ class GP7PoseStation:
                 enable_decimation=cam.enable_decimation,
                 enable_spatial=cam.enable_spatial,
                 enable_temporal=cam.enable_temporal,
-                enable_hole_filling=cam.enable_hole_filling
+                enable_hole_filling=cam.enable_hole_filling,
+                on_frame=self.views.put_frame if self.views else None,
             )
+            if self.views:
+                self.views.K = intrinsics_to_K(rs_stream.color_intrinsics)
+                self.views.depth_scale = rs_stream.depth_scale
             rs_stream.start()
             self._cleanup.append(("camera", rs_stream.stop))
 
             #SEGMENTATION THREAD
+            #YOLO and FoundationPose take turns on the GPU: overlapping, both run several times slower
+            gpu_lock = threading.Lock()
             seg = self.settings.segmentation
             segmentor = SegmentationWorker(
                 model = YOLO(str(seg.model_path)),
@@ -133,20 +152,28 @@ class GP7PoseStation:
                 max_queue_size=1,
                 conf=seg.conf,
                 device=seg.device,
+                on_mask=self.views.put_mask if self.views else None,
+                wait_for_consumer=True, #FoundationPose is slower than YOLO
+                gpu_lock=gpu_lock,
                 verbose = False
             )
             segmentor.start()
             self._cleanup.append(("segmentation", lambda: (segmentor.stop(), segmentor.join(timeout=2))))
 
-            #POSE RECEIVER THREAD
-            ws_client = StreamClientWebSocket(
-                ws_url=self.settings.pose_server.url,
+            #POSE ESTIMATION THREAD
+            pose_worker = PoseEstimationWorker(
+                tracker=PoseTracker(estimator, fp.min_mask_pixels, fp.min_mask_iou, fp.max_bad_frames),
                 frame_and_mask_queue=segmentor.mask_queue,
+                K=intrinsics_to_K(rs_stream.color_intrinsics), #depth is aligned to colour
+                depth_scale=rs_stream.depth_scale,
+                view_feed=self.views,
+                gpu_lock=gpu_lock,
             )
-            self._connect_pose_server(ws_client)
-            self._cleanup.append(("pose client", ws_client.stop))
-            self._pose_queue = ws_client.pose_queue
-        except BaseException: #also Ctrl+C during startup, e.g. while retrying the pose server
+            pose_worker.start()
+            #a registration in progress can take ~5 s to finish
+            self._cleanup.append(("pose estimation", lambda: (pose_worker.stop(), pose_worker.join(timeout=10))))
+            self._pose_queue = pose_worker.pose_queue
+        except BaseException: #also Ctrl+C during startup, e.g. while FoundationPose loads
             self.stop() #don't leave the camera open when a later part fails
             raise
 
@@ -159,22 +186,10 @@ class GP7PoseStation:
                 logger.exception("Failed to stop %s", name)
         self._pose_queue = None
 
-    def _connect_pose_server(self, ws_client : StreamClientWebSocket):
-        retries = self.settings.pose_server.connect_retries
-        for attempt in range(1, retries + 1):
-            try:
-                ws_client.start()
-                return
-            except (OSError, InvalidHandshake) as e: #ConnectionRefusedError, TimeoutError, server rejected upgrade
-                logger.warning("Pose server %s not reachable (attempt %d/%d): %s", ws_client.ws_url, attempt, retries, e)
-                if attempt < retries:
-                    time.sleep(self.settings.pose_server.retry_delay_s)
-        raise ConnectionError(f"Could not connect to pose server at {ws_client.ws_url} after {retries} attempts")
-
     def get_6d_pose(self, timeout_s : float = 0.5) -> GraspResult:
         """One grasp result, or StationError.
 
-        Uses the latest pose streamed by the pose server, which can come from a frame taken
+        Uses the latest pose from the pose estimation thread, which can come from a frame taken
         before this call. Taking a fresh frame per request is a later step.
         """
         if self._pose_queue is None:

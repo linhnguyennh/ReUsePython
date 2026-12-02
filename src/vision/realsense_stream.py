@@ -21,7 +21,7 @@ class RealSenseStream:
         running (bool): Flag indicating if the capture thread is running.
     """
 
-    def __init__(self, width=640, height=480, fps=15, max_queue_size=1,
+    def __init__(self, width=640, height=480, fps=15, max_queue_size=1, on_frame=None,
                  **kwarg):
         """
         Initialize the RealSense stream.
@@ -32,11 +32,14 @@ class RealSenseStream:
             fps (int): Frame rate. Defaults to 15.
             enable_imu (bool): Whether to enable IMU streams. Defaults to False.
             max_queue_size (int): Maximum size of the frame queue. Defaults to 1.
+            on_frame (callable): Optional, called as on_frame(color_frame, depth_frame) for every
+                frame on the capture thread, e.g. to feed a live view. Must be quick.
             enable_decimation (bool): Whether to enable decimation filter. Defaults to False.
             enable_spatial (bool): Whether to enable spatial filter. Defaults to False.
             enable_temporal (bool): Whether to enable temporal filter. Defaults to False.
         """
         self._config = realsense_init(width, height, fps,**kwarg)
+        self._on_frame = on_frame
         self._frame_queue = Queue(maxsize=max_queue_size)
         self._width = width
         self._height = height
@@ -54,6 +57,8 @@ class RealSenseStream:
             if color_frame is not None and depth_frame is not None:
                 try:
                     put_latest(self.frame_queue, (color_frame, depth_frame))
+                    if self._on_frame is not None:
+                        self._on_frame(color_frame, depth_frame)
                 except Exception as e:
                     logging.info(f'Exception from RealSenseStream capture loop: {e}')
                     continue

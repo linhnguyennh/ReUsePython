@@ -14,8 +14,8 @@ uv run python pipelines/GP7_6D_battery_vacuum_pnp.py -c config/gp7_6d.yaml
 ```
 
 - Settings come from [`config/gp7_6d.yaml`](../config/gp7_6d.yaml), validated by `config/settings.py`.
-- Vision is `src/stations/gp7_6d.py` (`GP7PoseStation`): YOLO segmentation → FoundationPose server →
-  grasp poses. Start the FoundationPose docker container first.
+- Vision is `src/stations/gp7_6d.py` (`GP7PoseStation`): YOLO segmentation → FoundationPose
+  (in-process, Linux only) → grasp poses. Loading FoundationPose takes a few seconds at start-up.
 - When the PLC's `state_motion` is `IDLE`, the pipeline asks the station for a pose and writes three
   TCP arrays: pre-grasp, wrist rotation and approach. `to_gp7_plc_arrays` holds every convention of
   the PLC program: mm, padding to 8 values, which axes are zeroed.

@@ -1,3 +1,4 @@
+import contextlib
 import threading
 from queue import Queue, Empty, Full
 import logging
@@ -97,9 +98,24 @@ class DetectionWorker(threading.Thread):
         return self._detections_queue
 
 class SegmentationWorker(threading.Thread):
-    def __init__(self, model, frame_queue : Queue, max_queue_size=1, **yolo_args):
+    """YOLO segmentation of the newest camera frame; (color_frame, depth_frame, mask) to mask_queue.
+
+    on_mask, if given, is called with every mask on this thread, e.g. to feed a live view.
+
+    With wait_for_consumer, the next frame is only segmented once the previous result has been
+    taken from mask_queue. Use it when the consumer is slower than YOLO: segmenting frames nobody
+    uses slows the consumer down (shared GPU and GIL).
+
+    gpu_lock, if given, is held while YOLO runs. Share it with the consumer so the two never run
+    at the same time: overlapping, both take several times longer than alone.
+    """
+    def __init__(self, model, frame_queue : Queue, max_queue_size=1, on_mask=None, wait_for_consumer=False,
+                 gpu_lock=None, **yolo_args):
         super().__init__(daemon=True)
         self.running = False
+        self._on_mask = on_mask
+        self._wait_for_consumer = wait_for_consumer
+        self._gpu_lock = gpu_lock if gpu_lock is not None else contextlib.nullcontext()
 
         self._model = model
         self._frame_queue = frame_queue
@@ -111,8 +127,12 @@ class SegmentationWorker(threading.Thread):
         self.running = True
         self.seg_logger.info("Segmentation Thread started")
         while self.running:
+            if self._wait_for_consumer and self._mask_queue.full():
+                time.sleep(0.002)
+                continue
             try:
-                frame = self._frame_queue.get_nowait()
+                # wait for a frame: polling with get_nowait() held the GIL and slowed every other thread down
+                frame = self._frame_queue.get(timeout=0.1)
                 if frame is None:
                     continue
 
@@ -122,8 +142,11 @@ class SegmentationWorker(threading.Thread):
            
             #Run inference
             rgb_data = np.asanyarray(rgb_frame.get_data())
-            mask, _ = segment_object(self._model, rgb_data, **self._yolo_args)
+            with self._gpu_lock:
+                mask, _ = segment_object(self._model, rgb_data, **self._yolo_args)
             put_latest(self._mask_queue, (rgb_frame, depth_frame, mask))
+            if self._on_mask is not None:
+                self._on_mask(mask)
 
         self.seg_logger.info("Segmentation Worker stop") 
     def stop(self):
